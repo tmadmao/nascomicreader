@@ -155,11 +155,17 @@ class ReaderPrefs(context: Context, private val bookId: Long = 0L) {
 
     /**
      * 识别横置页：一页横着扫进来时提示转正。
-     * 默认开——这一类页不提示就只能自己歪着头看；判不准时不提示，不打扰。
+     *
+     * 默认关。判定靠字行走向推断，正常页也可能被判成横置页，提示就会一页接一页地弹，
+     * 比漏提示更烦；这类页本来就不多，真要转正的人自己到设置里打开。
+     * 关着时整条判定链路不跑，画面与没有这个功能时一致。
+     *
+     * 按全局值读写，不跟单本书走：这是功能开关，不会「这本书要转正、那本书不要」；
+     * 若按书写，在某本书里关掉，换一本又照默认弹提示，等于没关。
      */
     var detectSideways: Boolean
-        get() = bool(KEY_SIDEWAYS, true)
-        set(value) = putBool(KEY_SIDEWAYS, value)
+        get() = sp.getBoolean(KEY_SIDEWAYS, false)
+        set(value) = sp.edit().putBoolean(KEY_SIDEWAYS, value).apply()
 
     /**
      * 护眼暖色：画面之上盖一层暖色薄膜，不改系统亮度。

@@ -693,7 +693,7 @@
     <string name="settings_split_wide">跨页拆分</string>
     <string name="settings_split_wide_desc">横向跨页大图拆成左右两半，先看左再翻到右</string>
     <string name="settings_sideways_detect">识别横置页</string>
-    <string name="settings_sideways_detect_desc">一页横着扫进来时提示转正；判不准就不打扰</string>
+    <string name="settings_sideways_detect_desc">默认关闭，全局生效。打开后，横着扫进来的页在阅读时提示转正，同一页只提示一次；判不准就不提示</string>
 
     <string name="settings_margin">两侧边距</string>
     <string name="settings_margin_value">%1$d dp</string>
