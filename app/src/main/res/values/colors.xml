@@ -53,6 +53,13 @@
     <color name="tab_active">#1B1C20</color>
     <color name="tab_inactive">#6F6A62</color>
 
+    <!-- 书架右侧滚动条：轨道几乎看不见，滑块按住时才换成强调色 -->
+    <color name="shelf_scroll_track">#121B1C20</color>
+    <color name="shelf_scroll_thumb">#4D1B1C20</color>
+
+    <!-- 详情页作者入口：橙调浅底，和书架的入口胶囊同一套语言 -->
+    <color name="author_link_bg">#FFF0E5</color>
+
     <!-- 阅读页的护眼暖色：一层约 15% 的暖橙薄膜，叠在画面上，不碰系统亮度 -->
     <color name="reader_warm_tint">#26FF8B4C</color>
 </resources>

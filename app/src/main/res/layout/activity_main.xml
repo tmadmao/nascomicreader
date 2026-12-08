@@ -131,15 +131,31 @@
             android:textSize="11sp" />
     </LinearLayout>
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/grid"
+    <!-- 网格与右侧滚动条叠在一起：条子只占一条窄边，不挤封面列宽 -->
+    <FrameLayout
+        android:id="@+id/grid_wrap"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:paddingHorizontal="14dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp" />
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/grid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingHorizontal="14dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:scrollbars="none" />
+
+        <com.nascomic.reader.ui.shelf.ShelfScrollBar
+            android:id="@+id/scrollbar"
+            android:layout_width="16dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:importantForAccessibility="no"
+            android:visibility="invisible" />
+    </FrameLayout>
 
     <!-- 搜不到时的一句话，不拿空书架的引导冒充 -->
     <TextView

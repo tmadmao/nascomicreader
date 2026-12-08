@@ -53,6 +53,8 @@ class ReadingPageEditsTest {
         }
         val archive = AtomicReference(sampleArchive(replacement = false))
         val db = ReaderDatabase.get(context)
+        val globalPrefs = ReaderPrefs(context)
+        val detectSideways = globalPrefs.detectSideways
         for (source in db.sourceDao().all()) {
             val endpoint = source.endpoint ?: continue
             if (source.label != FIXTURE || source.addedAt != 1L || !endpoint.startsWith("http://127.0.0.1:")) continue
@@ -79,7 +81,7 @@ class ReadingPageEditsTest {
                     scrollMode = 1
                     dualPage = false
                     zoneHint = false
-                    detectSideways = true
+                    this.detectSideways = true
                     showPageLabel = true
                     prefetchPrev = 0
                     prefetchNext = 0
@@ -138,6 +140,7 @@ class ReadingPageEditsTest {
                     }
                 }
             } finally {
+                globalPrefs.detectSideways = detectSideways
                 db.sourceDao().delete(sourceId)
                 if (book != 0L) {
                     ReaderPrefs(context, book).clearBookOverrides()

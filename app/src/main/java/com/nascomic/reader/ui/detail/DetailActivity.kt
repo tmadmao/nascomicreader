@@ -91,6 +91,8 @@ class DetailActivity : AppCompatActivity() {
             return
         }
         binding.back.setOnClickListener { finish() }
+        // 作者名不是装饰：点一下回书架只看这一位，与作家列表里点作者走同一条筛选
+        binding.authorRow.setOnClickListener { openAuthor() }
         binding.pathLine.setOnLongClickListener {
             copyPath()
             true
@@ -172,6 +174,12 @@ class DetailActivity : AppCompatActivity() {
         val b = book ?: return
         binding.title.text = b.displayTitle
         binding.meta.text = metaLine(b)
+        // 作者只在这本书真有作者时出现；没有就整行收起，不留一条空白胶囊
+        val author = b.author?.trim().orEmpty()
+        binding.authorRow.isVisible = author.isNotEmpty()
+        if (author.isNotEmpty()) {
+            binding.authorName.text = getString(R.string.detail_author_link, author)
+        }
         binding.sourceLine.text = sourceLine(b)
         val location = BookLocation.displayPath(b, source)
         binding.pathLine.isVisible = location.isNotEmpty()
@@ -503,6 +511,16 @@ class DetailActivity : AppCompatActivity() {
             .putExtra(ReadingActivity.EXTRA_START_PAGE, startPage)
         if (restart) intent.putExtra(ReadingActivity.EXTRA_RESTART, true)
         startActivity(intent)
+    }
+
+    /** 回到书架并按这位作者筛：复用作家列表点击的那条路，不另做一套搜索结果页 */
+    private fun openAuthor() {
+        val name = book?.author?.takeIf { it.isNotBlank() } ?: return
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_AUTHOR, name)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

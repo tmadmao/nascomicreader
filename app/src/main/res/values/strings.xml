@@ -107,6 +107,7 @@
     <string name="shelf_scope_series">系列</string>
     <string name="shelf_scope_title">搜索范围</string>
     <string name="shelf_search_empty">没有书名对得上的</string>
+    <string name="shelf_filter_empty">当前筛选没有匹配的书</string>
     <string name="shelf_sort">排序</string>
     <string name="shelf_sort_recent">最近添加</string>
     <string name="shelf_sort_title_asc">名称升序</string>
@@ -146,6 +147,7 @@
     <string name="detail_meta_line">%1$s · %2$s · 剩 %3$d 话</string>
     <string name="detail_meta_line_pages">%1$s · %2$s · 共 %3$d 页</string>
     <string name="detail_source_line">来自 %1$s</string>
+    <string name="detail_author_link">作者 · %1$s</string>
     <string name="detail_path_label">漫画文件路径</string>
     <string name="detail_path_copied">已复制文件路径</string>
     <string name="detail_current_chapter_pages">读到 %1$d 页</string>

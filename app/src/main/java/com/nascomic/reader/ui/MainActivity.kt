@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
@@ -21,6 +22,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.nascomic.reader.R
 import com.nascomic.reader.databinding.ActivityMainBinding
 import com.nascomic.reader.format.BookOpener
@@ -37,6 +39,8 @@ import com.nascomic.reader.ui.detail.DetailActivity
 import com.nascomic.reader.ui.reader.ReadingActivity
 import com.nascomic.reader.ui.settings.SettingsActivity
 import com.nascomic.reader.ui.shelf.CoverBitmaps
+import com.nascomic.reader.ui.shelf.CoverQueue
+import com.nascomic.reader.ui.shelf.ShelfScrollPosition
 import com.nascomic.reader.ui.shelf.ShelfAdapter
 import com.nascomic.reader.ui.shelf.ShelfGrid
 import com.nascomic.reader.ui.update.UpdateDialogs
@@ -45,7 +49,9 @@ import com.nascomic.reader.ui.widget.AppDialogs
 import com.nascomic.reader.ui.widget.padBySystemBars
 import com.nascomic.reader.update.UpdateCenter
 import com.nascomic.reader.update.UpdateState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,11 +112,15 @@ class MainActivity : AppCompatActivity() {
     /** 各来源下的书数，随 refresh 一起算好 */
     private var tabCounts: Map<String, Int> = emptyMap()
 
-    /** 封面生成队列：串行，慢慢来；同一本只排一次 */
-    private val coverQueue = Channel<Long>(Channel.UNLIMITED)
-    private val queuedCovers = HashSet<Long>()
-    private val MAX_COVER_QUEUE = 60
+    private val coverQueue = CoverQueue()
+    private val coverWork = Channel<Unit>(Channel.CONFLATED)
     private var coverWidth = 0
+    private var viewportUpdatePending = false
+    private var headerHeightPx = 0
+    private var rowHeightPx = 0
+    private var scrollPosition: ShelfScrollPosition? = null
+    private var refreshJob: Job? = null
+    private var scrollToAuthorStart = false
 
     /** 搜索框里的关键字。本地过滤，不落库也不跨页保存 */
     private var shelfQuery = ""
@@ -160,7 +170,7 @@ class MainActivity : AppCompatActivity() {
                 if (selecting) toggleSelection(book.id) else openBook(book)
             },
             onLongClick = { showBookMenu(it) },
-            onCoverNeeded = { id -> requestCover(id) },
+            loadCoversOnBind = false,
         )
         header = com.nascomic.reader.ui.shelf.ShelfTopAdapter(
             onResumeClick = { resumeBook?.let { openBook(it) } },
@@ -192,30 +202,42 @@ class MainActivity : AppCompatActivity() {
                 }
             },
         )
+        adapter.stateRestorationPolicy = RecyclerView.Adapter.StateRestorationPolicy.PREVENT_WHEN_EMPTY
         concat = ConcatAdapter(header, adapter)
         binding.grid.adapter = concat
         seriesAdapter = com.nascomic.reader.ui.shelf.SeriesCardAdapter(
             onClick = { seriesId -> openSeries(seriesId) },
             onCoverNeeded = { card, image -> loadSeriesCover(card, image) },
         )
+        seriesAdapter.stateRestorationPolicy = RecyclerView.Adapter.StateRestorationPolicy.PREVENT_WHEN_EMPTY
         applyGridMetrics()
 
         binding.emptyLocal.setOnClickListener { pickFolder.launch(null) }
         binding.emptyRemote.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
-        binding.grid.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
-            override fun onScrolled(rv: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
-                if (dy != 0) requestVisibleCovers()
-            }
+        binding.grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) = scheduleViewportUpdate()
         })
+        binding.grid.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> scheduleViewportUpdate() }
+        binding.scrollbar.onDragStarted = { binding.grid.stopScroll() }
+        binding.scrollbar.onDragEnded = { scheduleViewportUpdate() }
+        binding.scrollbar.onFraction = { fraction ->
+            val lm = binding.grid.layoutManager as GridLayoutManager
+            scrollPosition?.target(fraction)?.let { (position, offset) ->
+                lm.scrollToPositionWithOffset(position, offset)
+            }
+        }
         binding.settings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
 
         // 搜书名：敲字即筛，120ms 防抖，免得每敲一个键都查一次库
-        authorFilter = intent.getStringExtra(EXTRA_AUTHOR)
-        authorUnknown = intent.getBooleanExtra(EXTRA_AUTHOR_UNKNOWN, false)
+        sourceFilter = savedInstanceState?.getString(STATE_SOURCE) ?: sourceFilter
+        scope = savedInstanceState?.getInt(STATE_SCOPE) ?: scope
+        authorFilter = savedInstanceState?.getString(EXTRA_AUTHOR)
+        authorUnknown = savedInstanceState?.getBoolean(EXTRA_AUTHOR_UNKNOWN) ?: false
+        takeAuthorIntent(intent)
         recoverInterruptedScansOnce()
         backfillAuthorsOnce()
         binding.searchScope.setOnClickListener { askScope() }
@@ -338,6 +360,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyOrientation(prefs)
+        applyGridMetrics()
         refresh()
         // 已验过还没装的包，回到前台就重新摆出来。放在 onResume 而不是 onCreate：
         // 首次安装会被系统拉去「安装未知应用」授权，授权完回来还得能接着装
@@ -354,6 +377,7 @@ class MainActivity : AppCompatActivity() {
      */
     override fun onStop() {
         super.onStop()
+        coverQueue.replace(emptyList())
         if (isChangingConfigurations) return
         if (deleteModel.pending.isEmpty()) return
         deleteModel.flush()
@@ -362,24 +386,44 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        searchDebounce.removeCallbacks(searchTick)
         // ViewModel 比页面活得久：监听里抓着本页，页面走了就摘掉
         if (deleteModel.listener === deleteListener) deleteModel.listener = null
         deleteListener = null
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_SOURCE, sourceFilter)
+        outState.putInt(STATE_SCOPE, scope)
+        outState.putString(EXTRA_AUTHOR, authorFilter)
+        outState.putBoolean(EXTRA_AUTHOR_UNKNOWN, authorUnknown)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val who = intent.getStringExtra(EXTRA_AUTHOR)
-        val unknown = intent.getBooleanExtra(EXTRA_AUTHOR_UNKNOWN, false)
-        if (who != null || unknown) {
-            intent.removeExtra(EXTRA_AUTHOR)
-            intent.removeExtra(EXTRA_AUTHOR_UNKNOWN)
-            authorFilter = who
-            authorUnknown = unknown
-            refresh()
-        }
+        if (takeAuthorIntent(intent)) refresh()
         applySelectExtra()
+    }
+
+    private fun takeAuthorIntent(intent: Intent): Boolean {
+        val who = intent.getStringExtra(EXTRA_AUTHOR)?.takeIf { it.isNotBlank() }
+        val unknown = intent.getBooleanExtra(EXTRA_AUTHOR_UNKNOWN, false)
+        intent.removeExtra(EXTRA_AUTHOR)
+        intent.removeExtra(EXTRA_AUTHOR_UNKNOWN)
+        if (who == null && !unknown) return false
+        authorFilter = who
+        authorUnknown = unknown
+        // 作者入口查询全书库；清掉来源、系列范围和上一轮关键字。
+        sourceFilter = com.nascomic.reader.ui.shelf.ShelfTopAdapter.ALL_SOURCES
+        scope = 0
+        renderScopeChip()
+        if (!binding.searchInput.text.isNullOrEmpty()) binding.searchInput.setText("")
+        searchDebounce.removeCallbacks(searchTick)
+        shelfQuery = ""
+        scrollToAuthorStart = true
+        return true
     }
 
     /** 从详情页的「多选」回来时，直接把这一本勾上 */
@@ -393,12 +437,25 @@ class MainActivity : AppCompatActivity() {
     // ── 数据 ───────────────────────────────────────────────
 
     private fun refresh() {
+        refreshJob?.cancel()
+        if (scope == 1 && !prefs.seriesEnabled) {
+            scope = 0
+            renderScopeChip()
+        }
+        val target = if (scope == 1) seriesAdapter else concat
+        if (binding.grid.adapter !== target) {
+            binding.grid.adapter = target
+            headerHeightPx = 0
+            rowHeightPx = 0
+            scrollPosition = null
+            binding.scrollbar.hide()
+            coverQueue.replace(emptyList())
+        }
         if (scope == 1) {
-            loadSeries()
+            refreshJob = loadSeries()
             return
         }
-        binding.grid.adapter = concat
-        lifecycleScope.launch {
+        refreshJob = lifecycleScope.launch {
             allSources = sources.list()
 
             // 标签上的计数与列表分两次取：计数要全量，列表要按当前标签筛
@@ -412,30 +469,34 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            val who = authorFilter
+            val unknown = authorUnknown
             val books = queryBooks(allBooks).let { list ->
                 when {
-                    authorUnknown -> list.filter { it.author.isNullOrBlank() }
-                    authorFilter != null -> list.filter { it.author == authorFilter }
+                    unknown -> list.filter { it.author.isNullOrBlank() }
+                    who != null -> list.filter { it.author == who }
                     else -> list
                 }
             }
-            authorSeriesCount = when {
-                authorUnknown -> 0
-                authorFilter != null -> db.bookDao().seriesOfAuthor(authorFilter!!).size
-                else -> 0
-            }
+            authorSeriesCount = if (!unknown && who != null) db.bookDao().seriesOfAuthor(who).size else 0
             adapter.submit(books, progress)
             renderHeader(allBooks, progress)
+            if (scrollToAuthorStart) {
+                scrollToAuthorStart = false
+                (binding.grid.layoutManager as GridLayoutManager).scrollToPositionWithOffset(0, 0)
+            }
 
             val empty = books.isEmpty()
-            val filtering = shelfQuery.isNotBlank()
-            // 空书架的引导与「没搜到」是两件事，不能拿前者冒充后者
+            val keepHeader = who != null || unknown ||
+                sourceFilter != com.nascomic.reader.ui.shelf.ShelfTopAdapter.ALL_SOURCES
+            val filtering = shelfQuery.isNotBlank() || keepHeader
             binding.empty.visibility = if (empty && !filtering) View.VISIBLE else View.GONE
+            binding.searchEmpty.setText(R.string.shelf_filter_empty)
             binding.searchEmpty.visibility = if (empty && filtering) View.VISIBLE else View.GONE
-            binding.grid.visibility = if (empty) View.GONE else View.VISIBLE
-            // 一本书都没有时，搜索框没有意义
+            // 即使当前筛选没有结果，也要保留列表头里的清除筛选入口。
+            binding.gridWrap.isVisible = !empty || keepHeader
             binding.searchRow.visibility = if (allBooks.isEmpty()) View.GONE else View.VISIBLE
-            requestVisibleCovers()
+            scheduleViewportUpdate()
         }
     }
 
@@ -604,33 +665,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 范围选「系列」时，网格换成系列卡；关键字只筛系列名 */
-    private fun loadSeries() {
-        if (!prefs.seriesEnabled) {
-            scope = 0
-            renderScopeChip()
-            refresh()
-            return
-        }
-        binding.grid.adapter = seriesAdapter
-        lifecycleScope.launch {
-            val q = shelfQuery.trim()
-            val cards = seriesRepo.all()
-                .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
-                .map { entity ->
-                    val volumes = seriesRepo.volumes(entity.id)
-                    com.nascomic.reader.ui.shelf.SeriesCardAdapter.Card(
-                        seriesId = entity.id,
-                        name = entity.name,
-                        volumeCount = volumes.size,
-                        coverBookId = volumes.firstOrNull()?.id,
-                    )
-                }
-            seriesAdapter.submit(cards)
-            val empty = cards.isEmpty()
-            binding.empty.visibility = if (empty && q.isEmpty()) View.VISIBLE else View.GONE
-            binding.searchEmpty.visibility = if (empty && q.isNotEmpty()) View.VISIBLE else View.GONE
-            binding.grid.visibility = if (empty) View.GONE else View.VISIBLE
-        }
+    private fun loadSeries() = lifecycleScope.launch {
+        val q = shelfQuery.trim()
+        val cards = seriesRepo.all()
+            .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+            .map { entity ->
+                val volumes = seriesRepo.volumes(entity.id)
+                com.nascomic.reader.ui.shelf.SeriesCardAdapter.Card(
+                    seriesId = entity.id,
+                    name = entity.name,
+                    volumeCount = volumes.size,
+                    coverBookId = volumes.firstOrNull()?.id,
+                )
+            }
+        seriesAdapter.submit(cards)
+        val empty = cards.isEmpty()
+        binding.empty.visibility = if (empty && q.isEmpty()) View.VISIBLE else View.GONE
+        binding.searchEmpty.setText(R.string.shelf_search_empty)
+        binding.searchEmpty.visibility = if (empty && q.isNotEmpty()) View.VISIBLE else View.GONE
+        binding.gridWrap.visibility = if (empty) View.GONE else View.VISIBLE
+        scheduleViewportUpdate()
     }
 
     private fun loadSeriesCover(
@@ -673,28 +727,70 @@ class MainActivity : AppCompatActivity() {
         override fun onCommitting() = progress.committing()
     }
 
-    private fun requestCover(bookId: Long) {
-        if (queuedCovers.size > MAX_COVER_QUEUE) return
-        if (!queuedCovers.add(bookId)) return
-        coverQueue.trySend(bookId)
+    /** 只读布局结束后的实际位置；跳转和刷新也可能触发 dy = 0 的回调。 */
+    private fun scheduleViewportUpdate() {
+        if (viewportUpdatePending) return
+        viewportUpdatePending = true
+        binding.root.doOnPreDraw {
+            viewportUpdatePending = false
+            updateShelfViewport()
+        }
+        binding.root.postInvalidateOnAnimation()
     }
 
-    /**
-     * 只要眼前这一屏，外加往后一屏的预取；再远的等滚到再说。
-     * 靠这个把远端开销压到「用户看得见的那点」，与书库总量无关。
-     */
-    private fun requestVisibleCovers() {
-        val lm = binding.grid.layoutManager as? GridLayoutManager ?: return
+    private fun updateShelfViewport() {
+        val rv = binding.grid
+        val lm = rv.layoutManager as GridLayoutManager
         val first = lm.findFirstVisibleItemPosition()
         val last = lm.findLastVisibleItemPosition()
-        if (first < 0 || last < 0) return
-        val screen = (last - first + 1).coerceAtLeast(lm.spanCount)
-        val until = (last + screen).coerceAtMost(adapter.itemCount)
-        for (i in first..until) {
-            // 合并后的第一个位置是列表头，不是书
-            if (i <= 0) continue
-            requestCover(adapter.bookIdAt(i - 1) ?: continue)
+        val firstView = lm.findViewByPosition(first)
+        val lastView = lm.findViewByPosition(last)
+        if (!binding.gridWrap.isVisible || firstView == null || lastView == null) {
+            scrollPosition = null
+            binding.scrollbar.hide()
+            coverQueue.replace(emptyList())
+            return
         }
+        val hasHeader = rv.adapter === concat
+        if (hasHeader) {
+            lm.findViewByPosition(0)?.let { headerHeightPx = lm.getDecoratedMeasuredHeight(it) }
+        }
+        // 每行的书卡使用同一版式；列表头单独量。
+        val sample = if (hasHeader && last == 0) null else lastView
+        if (sample != null) rowHeightPx = lm.getDecoratedMeasuredHeight(sample)
+        val viewport = rv.height - rv.paddingTop - rv.paddingBottom
+        val itemCount = lm.itemCount
+        val canScrollUp = first > 0 || lm.getDecoratedTop(firstView) < rv.paddingTop
+        val canScrollDown = last < itemCount - 1 || lm.getDecoratedBottom(lastView) > rv.height - rv.paddingBottom
+        if (viewport > 0 && rowHeightPx > 0 && (canScrollUp || canScrollDown)) {
+            val position = ShelfScrollPosition(
+                itemCount, lm.spanCount, rowHeightPx,
+                if (hasHeader) headerHeightPx.takeIf { it > 0 } ?: rowHeightPx else 0,
+                viewport,
+            )
+            scrollPosition = position
+            val offset = rv.paddingTop - lm.getDecoratedTop(firstView)
+            val fraction = when {
+                !canScrollUp -> 0f
+                !canScrollDown -> 1f
+                else -> position.fraction(first, offset)
+            }
+            binding.scrollbar.sync(fraction, position.visibleFraction)
+        } else {
+            scrollPosition = null
+            binding.scrollbar.hide()
+        }
+
+        // 一次替换尚未开工的队列：可见封面优先，下一屏随后。
+        val next = if (hasHeader && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            val screen = (last - first + 1).coerceAtLeast(lm.spanCount)
+            (first.coerceAtLeast(1)..(last + screen).coerceAtMost(adapter.itemCount))
+                .mapNotNull { adapter.missingCoverIdAt(it - 1) }
+        } else {
+            emptyList()
+        }
+        coverQueue.replace(next)
+        if (coverQueue.hasPending) coverWork.trySend(Unit)
     }
 
     /**
@@ -817,7 +913,6 @@ class MainActivity : AppCompatActivity() {
         deleteModel.schedule(ids)
         showUndoBar()
         refresh()
-        requestVisibleCovers()
     }
 
     /** 撤销：窗口内什么也不删，把书放回列表 */
@@ -843,26 +938,29 @@ class MainActivity : AppCompatActivity() {
         // 会话用完就还（BookOpener 关书时关连接），两条不会把 NAS 顶到会话上限
         repeat(COVER_WORKERS) {
             lifecycleScope.launch {
-                for (bookId in coverQueue) {
+                for (signal in coverWork) {
+                    val bookId = coverQueue.take() ?: continue
+                    if (coverQueue.hasPending) coverWork.trySend(Unit)
                     try {
                         val book = db.bookDao().get(bookId) ?: continue
-                        if (!thumbs.has(book)) {
+                        val width = coverWidth
+                        var bitmap = withContext(Dispatchers.IO) { thumbs.load(book, width, width * 4 / 3) }
+                        if (bitmap == null) {
                             val src = allSources.firstOrNull { it.id == book.sourceId } ?: continue
                             val chapters = db.chapterDao().forBook(bookId)
-                            withContext(Dispatchers.IO) {
-                                thumbs.generate(book, src, chapters, opener)
+                            if (thumbs.generate(book, src, chapters, opener) != null) {
+                                bitmap = withContext(Dispatchers.IO) { thumbs.load(book, width, width * 4 / 3) }
                             }
                         }
-                        val width = if (coverWidth > 0) coverWidth else dp(112)
-                        val bitmap = withContext(Dispatchers.IO) {
-                            thumbs.load(book, width, width * 4 / 3)
+                        if (bitmap != null) {
+                            if (width == coverWidth) adapter.showCover(book, bitmap) else scheduleViewportUpdate()
                         }
-                        if (bitmap != null) adapter.showCover(book, bitmap)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
-                        // 单本失败不影响别的；缓存目录被清掉时下次滚到再试
                         android.util.Log.d("Cover", "封面生成失败 $bookId", e)
                     } finally {
-                        queuedCovers.remove(bookId)
+                        coverQueue.finish(bookId)
                     }
                 }
             }
@@ -976,14 +1074,28 @@ class MainActivity : AppCompatActivity() {
         // 设置里定死列数就照它来，否则按屏宽自动
         val fixed = prefs.shelfColumns
         val columns = if (fixed > 0) fixed else ShelfGrid.columns(available, minCell)
-        val lm = GridLayoutManager(this, columns)
-        // 第 0 位是列表头（继续阅读卡 + 胶囊），它得占满一行，不能挤进封面网格
-        lm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-            override fun getSpanSize(position: Int): Int = if (position == 0) columns else 1
+
+        val grid = binding.grid
+        val current = grid.layoutManager as? GridLayoutManager
+        val width = (ShelfGrid.cellWidth(available, columns) - dp(12)).coerceAtLeast(1)
+        if (current?.spanCount == columns && coverWidth == width) return
+        val anchor = current?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
+        val offset = current?.findViewByPosition(anchor)?.let { current.getDecoratedTop(it) - grid.paddingTop }
+        val lm = current ?: GridLayoutManager(this, columns).also { layout ->
+            layout.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int): Int =
+                    if (position == 0 && grid.adapter === concat) layout.spanCount else 1
+            }
+            grid.layoutManager = layout
         }
-        binding.grid.layoutManager = lm
-        coverWidth = ShelfGrid.cellWidth(available, columns) - dp(12)
+        lm.spanCount = columns
+        if (offset != null) lm.scrollToPositionWithOffset(anchor, offset.coerceAtLeast(-width))
+        coverWidth = width
         adapter.setCoverSize(coverWidth, coverWidth * 4 / 3)
+        headerHeightPx = 0
+        rowHeightPx = 0
+        scrollPosition = null
+        scheduleViewportUpdate()
     }
 
     private fun status(text: String) {
@@ -995,6 +1107,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         /** 封面生成并发数：2 条够把「等网络」的时间藏起来 */
         private const val COVER_WORKERS = 2
+        private const val STATE_SOURCE = "shelf.source"
+        private const val STATE_SCOPE = "shelf.scope"
 
         /** 来源筛选的键前缀；「全部来源」用 ShelfTopAdapter.ALL_SOURCES */
         const val TAB_SOURCE_PREFIX = "source:"

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 详情页作者入口：橙调浅底胶囊，点一下按这位作者筛书架 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/author_link_bg" />
+    <corners android:radius="14dp" />
+</shape>

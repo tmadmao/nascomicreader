@@ -28,6 +28,7 @@ class ShelfAdapter(
     private val onLongClick: (BookEntity) -> Unit = {},
     /** 封面还没生成时叫一声，由外面排队慢慢生成——同时生成过多会把 NAS 连接打满 */
     private val onCoverNeeded: (Long) -> Unit = {},
+    private val loadCoversOnBind: Boolean = true,
 ) : RecyclerView.Adapter<ShelfAdapter.Holder>() {
 
     private var books: List<BookEntity> = emptyList()
@@ -122,8 +123,10 @@ class ShelfAdapter(
         } else {
             holder.cover.setImageDrawable(null)
             // 文件在就排队解一次；真的没有，外面那条生成队列会补上，生成好再回调到这里
-            covers.load(book, ::showCover)
-            onCoverNeeded(book.id)
+            if (loadCoversOnBind) {
+                covers.load(book, ::showCover)
+                onCoverNeeded(book.id)
+            }
         }
 
         holder.check.isVisible = selecting && book.id in selectedIds
@@ -137,8 +140,9 @@ class ShelfAdapter(
         }
     }
 
-    /** 第 position 本是哪一本；越界给 null */
-    fun bookIdAt(position: Int): Long? = books.getOrNull(position)?.id
+    /** 视口队列只处理还没有内存封面的格子。 */
+    fun missingCoverIdAt(position: Int): Long? = books.getOrNull(position)
+        ?.takeIf { covers.cached(it) == null }?.id
 
     /** 换过封面之后：把这一本旧的缩略图从内存里丢掉，免得又画回旧图 */
     fun invalidateCover(bookId: Long) {
