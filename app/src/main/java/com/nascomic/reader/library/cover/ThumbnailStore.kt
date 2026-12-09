@@ -4,11 +4,19 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.nascomic.reader.format.BookOpener
+import com.nascomic.reader.format.CancelSignal
 import com.nascomic.reader.format.RenderedPageSource
 import com.nascomic.reader.library.data.BookEntity
 import com.nascomic.reader.library.data.ChapterEntity
+import com.nascomic.reader.library.data.SourceEntity
 import com.nascomic.reader.ui.reader.PageBitmapLoader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -31,56 +39,84 @@ class ThumbnailStore(private val context: Context) {
 
     private fun fileOf(key: Key): File = File(dir, "b${key.bookId}-${key.contentVersion}-${key.coverPage}.jpg")
 
-    fun has(book: BookEntity): Boolean = fileOf(book).let { it.isFile && it.length() > 0 }
-
     /** 生成一本书的封面；打不开或没有页时返回 null，不回退到占位图 */
     suspend fun generate(
         book: BookEntity,
-        source: com.nascomic.reader.library.data.SourceEntity,
+        source: SourceEntity,
         chapters: List<ChapterEntity>,
         opener: BookOpener,
         targetWidth: Int = TARGET_WIDTH,
     ): File? = withContext(Dispatchers.IO) {
-        runCatching {
-            // 首页只打开第一章；封面被设到别的章时由 opener 折算到那一章
-            val pick = opener.coverPage(book, source, chapters)
-            pick.source.use { src ->
-                val index = pick.index
-                if (index !in 0 until src.pageCount) return@use null
-                // PDF 这类来源没有字节流，直接按尺寸渲染；返回 null（图片章）退回字节流
-                val decoded = (src as? RenderedPageSource)
-                    ?.renderPage(index, targetWidth, targetWidth * 3 / 2)
-                    ?: src.openPage(index).use {
-                        PageBitmapLoader.load(it, targetWidth, targetWidth * 3 / 2)
-                    }
+        val signal = CancelSignal()
+        // 取消时关闭阻塞中的远程请求，即使还没收到响应头。
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                signal.cancel()
+            }
+        }
+        try {
+            ensureActive()
+            signal.run { generateBlocking(book, source, chapters, opener, targetWidth) { !isActive } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ensureActive()
+            null
+        } finally {
+            watcher.cancel()
+            signal.close()
+        }
+    }
+
+    private fun generateBlocking(
+        book: BookEntity,
+        source: SourceEntity,
+        chapters: List<ChapterEntity>,
+        opener: BookOpener,
+        targetWidth: Int,
+        isCancelled: () -> Boolean,
+    ): File? {
+        // 首页只打开第一章；封面被设到别的章时由 opener 折算到那一章
+        val pick = opener.coverPage(book, source, chapters, isCancelled)
+        return pick.source.use { src ->
+            val index = pick.index
+            if (isCancelled() || index !in 0 until src.pageCount) return@use null
+            // PDF 这类来源没有字节流，直接按尺寸渲染；返回 null（图片章）退回字节流
+            val decoded = (src as? RenderedPageSource)
+                ?.renderPage(index, targetWidth, targetWidth * 3 / 2)
+                ?: src.openPage(index).use {
+                    PageBitmapLoader.load(it, targetWidth, targetWidth * 3 / 2)
+                }
                 ?: return@use null
 
+            try {
+                if (isCancelled()) return@use null
+                val scaled = scaleToWidth(decoded, targetWidth)
                 try {
-                    val scaled = scaleToWidth(decoded, targetWidth)
-                    try {
-                        val out = fileOf(book)
-                        return@use if (publish(out) { stream ->
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 82, stream)
-                        }) out else null
-                    } finally {
-                        if (scaled !== decoded) scaled.recycle()
-                    }
+                    val out = fileOf(book)
+                    if (publish(out, isCancelled) { stream ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, stream)
+                    }) out else null
                 } finally {
-                    decoded.recycle()
+                    if (scaled !== decoded) scaled.recycle()
                 }
+            } finally {
+                decoded.recycle()
             }
-        }.getOrNull()
+        }
     }
 
     /** Publish only a complete JPEG, with a single atomic rename in the destination directory. */
-    internal fun publish(out: File, encode: (FileOutputStream) -> Boolean): Boolean {
+    internal fun publish(out: File, isCancelled: () -> Boolean = { false }, encode: (FileOutputStream) -> Boolean): Boolean {
         val tmp = runCatching { File.createTempFile(".cover-", ".tmp", out.parentFile) }.getOrNull() ?: return false
         return try {
             FileOutputStream(tmp).use { stream ->
                 if (!encode(stream)) return false
                 stream.fd.sync()
             }
-            if (tmp.length() == 0L) return false
+            if (isCancelled() || tmp.length() == 0L) return false
             android.system.Os.rename(tmp.absolutePath, out.absolutePath)
             true
         } catch (_: Exception) {

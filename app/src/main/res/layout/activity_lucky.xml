@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   试试手气：从全部书里随机抽六本，独立成一页。
-  只读已经生成好的缩略图，不在这里开封面生成队列——封面是书架页的活。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"

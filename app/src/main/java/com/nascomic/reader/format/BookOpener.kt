@@ -266,18 +266,24 @@ class BookOpener(private val context: Context) {
      * 只开第一章就会把它钳回首章末页。章页数量过就按它折算到「第几章 + 章内页」，
      * 没量过就整本打开——宁可慢一次，也别取错页。
      */
-    fun coverPage(book: BookEntity, source: SourceEntity, chapters: List<ChapterEntity>): CoverPage {
+    fun coverPage(
+        book: BookEntity,
+        source: SourceEntity,
+        chapters: List<ChapterEntity>,
+        isCancelled: () -> Boolean = { false },
+    ): CoverPage {
         val page = book.coverPage.coerceAtLeast(0)
+        fun openBook() = CoverPage(open(book, source, chapters, trustStoredPages = true, isCancelled = isCancelled), page)
         if (page == 0 || book.format != BookEntity.FORMAT_FOLDER || chapters.size <= 1) {
-            return CoverPage(open(book, source, chapters), page)
+            return openBook()
         }
         val ordered = chapters.sortedBy { it.ordinal }
         val hit = com.nascomic.reader.library.cover.CoverPageMap.pick(
             ordered.map { it.pageTotal },
             page,
-        ) ?: return CoverPage(open(book, source, chapters), page)
+        ) ?: return openBook()
 
-        return CoverPage(openChapter(book, source, ordered[hit.first]), hit.second)
+        return CoverPage(openChapter(book, source, ordered[hit.first], isCancelled), hit.second)
     }
 
     /**
@@ -360,21 +366,24 @@ class BookOpener(private val context: Context) {
     }.getOrNull()
 
     /** 只打开某一章，其余不碰 */
-    private fun openChapter(book: BookEntity, source: SourceEntity, ch: ChapterEntity): BookSource =
+    private fun openChapter(
+        book: BookEntity, source: SourceEntity, ch: ChapterEntity, isCancelled: () -> Boolean,
+    ): BookSource =
         when (source.kind) {
             SourceEntity.KIND_WEBDAV -> {
                 val client = WebDavClient(source.account, secrets.get(source.secretRef), source.endpoint)
-                openWith(WebDavBackend(client)) { remoteChapter(it, ch, book, audit = false) }
+                openWith(WebDavBackend(client)) { remoteChapter(it, ch, book, audit = false, isCancelled = isCancelled) }
             }
             SourceEntity.KIND_SMB -> {
                 val target = SmbTarget.parse(source.endpoint ?: error("这个来源没有地址"))
                 val client = SmbClient(target, source.account, secrets.get(source.secretRef))
-                openWith(SmbBackend(client)) { remoteChapter(it, ch, book, audit = false) }
+                openWith(SmbBackend(client)) { remoteChapter(it, ch, book, audit = false, isCancelled = isCancelled) }
             }
             else -> openLocalChapter(
                 SafWalker(context, Uri.parse(source.treeUri ?: error("这个来源没有目录授权"))),
                 ch,
                 audit = false,
+                isCancelled = isCancelled,
             )
         }
 
