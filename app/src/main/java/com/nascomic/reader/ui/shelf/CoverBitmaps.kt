@@ -5,9 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
 import com.nascomic.reader.library.cover.ThumbnailStore
-import java.util.concurrent.Executors
 import com.nascomic.reader.library.data.BookEntity
 import com.nascomic.reader.library.cover.ThumbnailStore.Key
+import java.util.concurrent.Executors
 
 /**
  * 书架封面的内存缓存与后台解码。
@@ -35,6 +35,7 @@ class CoverBitmaps(private val store: ThumbnailStore) {
 
     private var width = 0
     private var height = 0
+    private var closed = false
 
     /** 列宽变了：缓存里的图尺寸不对了，整份清掉重来 */
     fun setTarget(width: Int, height: Int) {
@@ -53,6 +54,7 @@ class CoverBitmaps(private val store: ThumbnailStore) {
     }
 
     fun load(book: BookEntity, onReady: (BookEntity, Bitmap) -> Unit) {
+        if (closed) return
         val key = key(book)
         cache.get(key)?.let {
             onReady(book, it)
@@ -61,15 +63,16 @@ class CoverBitmaps(private val store: ThumbnailStore) {
         val w = width
         val h = height
         if (w <= 0 || h <= 0) return
-        synchronized(inFlight) {
-            if (!inFlight.add(key)) return
-        }
+        if (!inFlight.add(key)) return
         executor.execute {
             val bitmap = runCatching { store.load(key, w, h) }.getOrNull()
-            synchronized(inFlight) { inFlight.remove(key) }
-            if (bitmap == null || w != width || h != height) return@execute
-            cache.put(key, bitmap)
-            main.post { onReady(book, bitmap) }
+            main.post {
+                inFlight.remove(key)
+                if (bitmap != null && !closed && w == width && h == height) {
+                    cache.put(key, bitmap)
+                    onReady(book, bitmap)
+                }
+            }
         }
     }
 
@@ -79,5 +82,12 @@ class CoverBitmaps(private val store: ThumbnailStore) {
 
     fun clear() {
         cache.evictAll()
+    }
+
+    fun close() {
+        closed = true
+        executor.shutdownNow()
+        inFlight.clear()
+        clear()
     }
 }

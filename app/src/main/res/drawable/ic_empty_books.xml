@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 空态图标：两页叠着的书，只有轮廓，不抢文字 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="44dp"
+    android:height="44dp"
+    android:viewportWidth="44"
+    android:viewportHeight="44">
+
+    <path
+        android:pathData="M12,14 a3,3 0 0 1 3,-3 h13 a3,3 0 0 1 3,3 v19 a3,3 0 0 1 -3,3 h-13 a3,3 0 0 1 -3,-3 z"
+        android:fillColor="#00000000"
+        android:strokeColor="#C8C1B4"
+        android:strokeWidth="1.6" />
+
+    <path
+        android:pathData="M15,8 h19 a3,3 0 0 1 3,3 v21"
+        android:fillColor="#00000000"
+        android:strokeColor="#C8C1B4"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round" />
+
+    <path
+        android:pathData="M15,19 h7 M15,25 h7"
+        android:fillColor="#00000000"
+        android:strokeColor="#C8C1B4"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round" />
+</vector>

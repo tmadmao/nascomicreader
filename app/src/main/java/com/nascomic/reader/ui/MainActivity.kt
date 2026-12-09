@@ -16,6 +16,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -180,6 +181,7 @@ class MainActivity : AppCompatActivity() {
             onAuthorClick = {
                 startActivity(Intent(this, com.nascomic.reader.ui.author.AuthorListActivity::class.java))
             },
+            onLuckyClick = { startActivity(Intent(this, LuckyActivity::class.java)) },
             onAuthorClear = {
                 authorFilter = null
                 authorUnknown = false
@@ -493,8 +495,9 @@ class MainActivity : AppCompatActivity() {
             binding.empty.visibility = if (empty && !filtering) View.VISIBLE else View.GONE
             binding.searchEmpty.setText(R.string.shelf_filter_empty)
             binding.searchEmpty.visibility = if (empty && filtering) View.VISIBLE else View.GONE
-            // 即使当前筛选没有结果，也要保留列表头里的清除筛选入口。
-            binding.gridWrap.isVisible = !empty || keepHeader
+            // 空库和零结果也保留快捷入口；只给列表头所需的高度。
+            sizeShelfGrid(headerOnly = empty)
+            binding.gridWrap.isVisible = true
             binding.searchRow.visibility = if (allBooks.isEmpty()) View.GONE else View.VISIBLE
             scheduleViewportUpdate()
         }
@@ -543,7 +546,11 @@ class MainActivity : AppCompatActivity() {
         val resumeCard = if (authorFilter != null || authorUnknown) null else card
         header.update(
             resumeCard,
-            sourceTabs(),
+            if (allBooks.isEmpty() && sourceFilter == com.nascomic.reader.ui.shelf.ShelfTopAdapter.ALL_SOURCES) {
+                emptyList()
+            } else {
+                sourceTabs()
+            },
             prefs.seriesEnabled,
             if (authorUnknown) getString(R.string.author_unknown) else authorFilter,
             authorSeriesCount,
@@ -664,6 +671,22 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun sizeShelfGrid(headerOnly: Boolean) {
+        val height = if (headerOnly) LinearLayout.LayoutParams.WRAP_CONTENT else 0
+        if (binding.gridWrap.layoutParams.height == height) return
+        binding.gridWrap.updateLayoutParams<LinearLayout.LayoutParams> {
+            this.height = height
+            weight = if (headerOnly) 0f else 1f
+        }
+        binding.grid.updateLayoutParams {
+            this.height = if (headerOnly) LinearLayout.LayoutParams.WRAP_CONTENT else LinearLayout.LayoutParams.MATCH_PARENT
+        }
+        if (headerOnly) {
+            binding.scrollbar.hide()
+            binding.scrollbar.visibility = View.GONE
+        }
+    }
+
     /** 范围选「系列」时，网格换成系列卡；关键字只筛系列名 */
     private fun loadSeries() = lifecycleScope.launch {
         val q = shelfQuery.trim()
@@ -683,6 +706,7 @@ class MainActivity : AppCompatActivity() {
         binding.empty.visibility = if (empty && q.isEmpty()) View.VISIBLE else View.GONE
         binding.searchEmpty.setText(R.string.shelf_search_empty)
         binding.searchEmpty.visibility = if (empty && q.isNotEmpty()) View.VISIBLE else View.GONE
+        sizeShelfGrid(headerOnly = false)
         binding.gridWrap.visibility = if (empty) View.GONE else View.VISIBLE
         scheduleViewportUpdate()
     }

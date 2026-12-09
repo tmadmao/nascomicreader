@@ -10,26 +10,27 @@
     android:orientation="vertical"
     android:paddingBottom="10dp">
 
-    <!-- 书架行：两个入口，点了去各自页面；外形与筛选胶囊区分（带箭头） -->
-    <LinearLayout
+    <!-- 书架行：四个入口，点了去各自页面；外形与筛选胶囊区分（带箭头）。
+         一行排不下时 FlowRow 自动折到第二排，不裁字。 -->
+    <com.nascomic.reader.ui.widget.FlowRow
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="@dimen/page_margin"
+        android:paddingStart="8dp"
         android:paddingTop="12dp"
-        android:paddingEnd="@dimen/page_margin">
+        android:paddingEnd="8dp">
 
         <LinearLayout
             android:id="@+id/entry_recent"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="wrap_content"
             android:background="@drawable/bg_chip_unselected"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="13dp"
-            android:paddingEnd="9dp">
+            android:minHeight="32dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -50,15 +51,15 @@
         <LinearLayout
             android:id="@+id/entry_series"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="wrap_content"
             android:background="@drawable/bg_chip_unselected"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="13dp"
-            android:paddingEnd="9dp">
+            android:minHeight="32dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -79,15 +80,15 @@
         <LinearLayout
             android:id="@+id/entry_author"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="wrap_content"
             android:background="@drawable/bg_chip_unselected"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="13dp"
-            android:paddingEnd="9dp">
+            android:minHeight="32dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -104,7 +105,36 @@
                 android:src="@drawable/ic_chevron_right"
                 app:tint="@color/shell_ink_faint" />
         </LinearLayout>
-    </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/entry_lucky"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_chip_unselected"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:minHeight="32dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/shelf_entry_lucky"
+                android:textColor="@color/shell_ink"
+                android:textSize="12sp" />
+
+            <ImageView
+                android:layout_width="11dp"
+                android:layout_height="11dp"
+                android:layout_marginStart="4dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_chevron_right"
+                app:tint="@color/shell_ink_faint" />
+        </LinearLayout>
+    </com.nascomic.reader.ui.widget.FlowRow>
 
     <!-- 按作者筛时的一枚胶囊：点掉就回到全部 -->
     <TextView
@@ -264,6 +294,7 @@
 
     <!-- 书库行：一条槽里的几段（全部 + 各来源），右边的图标换排序 -->
     <LinearLayout
+        android:id="@+id/shelf_controls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"

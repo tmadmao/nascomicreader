@@ -518,6 +518,14 @@
     <string name="settings_update_source_saved">已保存，下次检查更新生效</string>
 
     <string name="shelf_entry_author">作家列表</string>
+    <string name="shelf_entry_lucky">试试手气</string>
+
+    <!-- 试试手气：从全部书里随手抽六本 -->
+    <string name="lucky_title">试试手气</string>
+    <string name="lucky_hint">从全部书里随手抽 6 本</string>
+    <string name="lucky_retry">换一批</string>
+    <string name="lucky_empty_title">还没有可以抽的书</string>
+    <string name="lucky_empty_hint">先在书架上加一个来源，再来试手气</string>
     <string name="reader_scrub_desc">第 %1$d 页，共 %2$d 页</string>
     <string name="book_author_action">设置作者</string>
     <string name="book_author_title">设置作者</string>

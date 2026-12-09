@@ -143,6 +143,17 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE id = :id")
     suspend fun get(id: Long): BookEntity?
 
+    @Query("SELECT * FROM books WHERE id IN (:ids)")
+    suspend fun byIds(ids: List<Long>): List<BookEntity>
+
+    /** 优先抽上一批没有的书；不满时再从上一批随机补足。 */
+    @Query("""
+        SELECT * FROM books
+        ORDER BY CASE WHEN id IN (:previousIds) THEN 1 ELSE 0 END, random()
+        LIMIT :limit
+    """)
+    suspend fun randomBatch(previousIds: List<Long>, limit: Int): List<BookEntity>
+
     @Query("SELECT * FROM books WHERE source_id = :sourceId AND doc_ref = :docRef LIMIT 1")
     suspend fun findByRef(sourceId: Long, docRef: String): BookEntity?
 
@@ -286,6 +297,9 @@ interface ProgressDao {
 
     @Query("SELECT * FROM progress")
     suspend fun all(): List<ProgressEntity>
+
+    @Query("SELECT * FROM progress WHERE book_id IN (:bookIds)")
+    suspend fun forBooks(bookIds: List<Long>): List<ProgressEntity>
 
     @Query("SELECT * FROM progress WHERE book_id = :bookId")
     fun observeForBook(bookId: Long): Flow<ProgressEntity?>

@@ -15,6 +15,7 @@
 
     <!-- 局域网 NAS 常见只有 http，允许明文；账号密码走 Basic，不额外加密 -->
     <application
+        android:name=".NasComicApp"
         android:usesCleartextTraffic="true"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -40,6 +41,10 @@
 
         <activity
             android:name=".ui.RecentActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.LuckyActivity"
             android:exported="false" />
 
         <activity

@@ -28,6 +28,8 @@ class ShelfTopAdapter(
     private val onSeriesClick: (() -> Unit)?,
     /** 作家列表页 */
     private val onAuthorClick: (() -> Unit)?,
+    /** 试试手气页 */
+    private val onLuckyClick: (() -> Unit)?,
     /** 点掉作者胶囊：回到全部 */
     private val onAuthorClear: (() -> Unit)?,
     /** 作者页里那条「该作者的系列」 */
@@ -83,8 +85,10 @@ class ShelfTopAdapter(
         val entryRecent: View = view.findViewById(R.id.entry_recent)
         val entrySeries: View = view.findViewById(R.id.entry_series)
         val entryAuthor: View = view.findViewById(R.id.entry_author)
+        val entryLucky: View = view.findViewById(R.id.entry_lucky)
         val authorChip: TextView = view.findViewById(R.id.author_chip)
         val authorSeries: TextView = view.findViewById(R.id.author_series)
+        val shelfControls: View = view.findViewById(R.id.shelf_controls)
         val sourceRow: LinearLayout = view.findViewById(R.id.source_row)
         val sortButton: View = view.findViewById(R.id.sort_button)
     }
@@ -121,6 +125,9 @@ class ShelfTopAdapter(
         val authorEntry = onAuthorClick
         holder.entryAuthor.visibility = if (authorEntry != null) View.VISIBLE else View.GONE
         holder.entryAuthor.setOnClickListener { authorEntry?.invoke() }
+        val luckyEntry = onLuckyClick
+        holder.entryLucky.visibility = if (luckyEntry != null) View.VISIBLE else View.GONE
+        holder.entryLucky.setOnClickListener { luckyEntry?.invoke() }
 
         val who = authorName
         holder.authorChip.visibility = if (who == null) View.GONE else View.VISIBLE
@@ -137,6 +144,7 @@ class ShelfTopAdapter(
         }
 
         // 段数少（全部 + 来源数），每次重建比做 diff 便宜
+        holder.shelfControls.visibility = if (sources.isEmpty()) View.GONE else View.VISIBLE
         holder.sourceRow.removeAllViews()
         for (tab in sources) {
             holder.sourceRow.addView(segment(holder.itemView, tab))
