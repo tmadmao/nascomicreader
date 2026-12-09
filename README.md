@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="design/logo.png" width="180" alt="NAS漫画阅读器">
+  <img src="design/logo-360.png" width="180" alt="NAS漫画阅读器">
   <h1>NAS漫画阅读器</h1>
   <p><b>本地漫画阅读器</b></p>
   <p>
