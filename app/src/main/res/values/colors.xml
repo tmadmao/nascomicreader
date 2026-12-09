@@ -19,6 +19,8 @@
     <color name="shell_stroke">#ECE7DE</color>
 
     <color name="brand_accent">#F06A35</color>
+    <!-- 桌面图标底色：取 LOGO 里的橙，与界面强调色略有差别，图标跟稿走 -->
+    <color name="icon_orange">#F56C2F</color>
     <color name="brand_accent_press">#D8571F</color>
     <!-- 橙色卡片底：进度卡、提示条 -->
     <color name="brand_accent_tint">#FFF0E5</color>

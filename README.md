@@ -28,7 +28,7 @@
 
 | 渠道                                                                           | 说明                                  |
 | ---------------------------------------------------------------------------- | ----------------------------------- |
-| [GitHub Releases](https://github.com/tmadmao/nascomicreader/releases/latest) | 最新正式版，当前 **2.2.0**（versionCode 44） |
+| [GitHub Releases](https://github.com/tmadmao/nascomicreader/releases/latest) | 最新正式版，当前 **2.2.1**（versionCode 45） |
 | 应用内「检查更新」                                                                    | 读取更新清单，下载后校验 SHA-256 与签名证书，再交给系统安装器 |
 
 需要 Android 7.0 及以上。
