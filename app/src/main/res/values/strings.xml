@@ -63,6 +63,8 @@
     <string name="reader_prev_page">上一页</string>
     <string name="reader_next_page">下一页</string>
     <string name="reader_zone_menu">菜单</string>
+    <string name="reader_lock_lock">锁定界面</string>
+    <string name="reader_lock_unlock">解锁界面</string>
     <string name="reader_bookmark_added">已加书签</string>
     <string name="reader_bookmark_removed">已取消书签</string>
     <string name="reader_bookmark_loading">正在加载书签…</string>

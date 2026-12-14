@@ -14,8 +14,10 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -58,6 +60,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.withLock
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * 阅读页。翻页、双页、裁白边、跨页拆分按 [ReaderPrefs] 走；点屏幕中间呼出工具栏
@@ -72,9 +76,6 @@ class ReadingActivity : AppCompatActivity() {
 
         /** 从头再看：带着它进来会清掉「已读完」标记 */
         const val EXTRA_RESTART = "restart"
-        /** 左右翻页的分区线，与后续设置项保持一致 */
-        private const val ZONE_LEFT = 0.35f
-        private const val ZONE_RIGHT = 0.65f
         /** 原尺寸解码时给解码器一个足够大的上限，等于不按屏幕降采样 */
         private const val NATIVE_TARGET = Int.MAX_VALUE / 2
 
@@ -115,6 +116,20 @@ class ReadingActivity : AppCompatActivity() {
 
         /** 自动下滑的计时周期：animator 每 1 秒循环一轮，帧间差值折算位移 */
         private const val AUTO_TICK_MS = 1000L
+
+        /** 锁图标的触摸尺寸（52dp，视觉 44dp）与默认左边距 */
+        private const val LOCK_SIZE_DP = 52
+        private const val LOCK_DEFAULT_START_DP = 12
+        /** 锁图标取整的边距与触摸热区外扩（dp） */
+        private const val LOCK_EDGE_DP = 4
+        private const val LOCK_TOUCH_PAD_DP = 6
+        /** 上锁后锁图标整枚的透明度 */
+        private const val LOCKED_ALPHA = 0.62f
+
+        private const val KEY_LOCKED = "reader_locked"
+        private const val KEY_LOCK_MOVED = "reader_lock_moved"
+        private const val KEY_LOCK_X = "reader_lock_x"
+        private const val KEY_LOCK_Y = "reader_lock_y"
     }
 
     private lateinit var binding: ActivityReaderBinding
@@ -175,6 +190,23 @@ class ReadingActivity : AppCompatActivity() {
     /** 这一条手势是按在横置提示卡上起的，整条都不当翻页手势处理 */
     private var touchOnSidewaysHint = false
     private var sidewaysHintPage = -1
+
+    /** 界面锁定：只取消菜单入口，不改变翻页与缩放。状态只活本次阅读，不落库 */
+    private var locked = false
+    private var lockMoved = false
+    private var lockX = 0
+    private var lockY = 0
+    private var lockDragging = false
+    private var lockDownRawX = 0f
+    private var lockDownRawY = 0f
+    private var lockStartX = 0
+    private var lockStartY = 0
+    /** 这一条手势按在锁图标上起的，整条都不进翻页与缩放判定 */
+    private var touchOnLock = false
+    private var systemInsetLeft = 0
+    private var systemInsetTop = 0
+    private var systemInsetRight = 0
+    private var systemInsetBottom = 0
 
     /** 转过的那一页只留一份，翻走再翻回来不用重转 */
     private var rotatedIndex = -1
@@ -276,6 +308,13 @@ class ReadingActivity : AppCompatActivity() {
             return
         }
         prefs = ReaderPrefs(this, bookId)
+        savedInstanceState?.let {
+            locked = it.getBoolean(KEY_LOCKED)
+            lockMoved = it.getBoolean(KEY_LOCK_MOVED)
+            lockX = it.getInt(KEY_LOCK_X)
+            lockY = it.getInt(KEY_LOCK_Y)
+        }
+        setupLockIcon()
         binding.back.setOnClickListener { finish() }
         binding.openToc.setOnClickListener { showTocSheet() }
         binding.editPage.setOnClickListener { choosePageEdit() }
@@ -337,6 +376,10 @@ class ReadingActivity : AppCompatActivity() {
     private fun applySystemBars() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.readerRoot) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            systemInsetLeft = bars.left
+            systemInsetTop = bars.top
+            systemInsetRight = bars.right
+            systemInsetBottom = bars.bottom
             binding.topBar.updatePadding(top = bars.top)
             binding.bottomBar.updatePadding(bottom = bars.bottom)
             binding.pageLabel.updateLayoutParams<ViewGroup.MarginLayoutParams> {
@@ -348,8 +391,17 @@ class ReadingActivity : AppCompatActivity() {
             binding.autoSpeedBar.updateLayoutParams<ViewGroup.MarginLayoutParams> {
                 bottomMargin = dp(24) + bars.bottom
             }
+            if (binding.lock.isVisible) placeLockPosition()
             insets
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_LOCKED, locked)
+        outState.putBoolean(KEY_LOCK_MOVED, lockMoved)
+        outState.putInt(KEY_LOCK_X, lockX)
+        outState.putInt(KEY_LOCK_Y, lockY)
     }
 
     /** 把显示类参数应用到画面上。设置改完回来会再调一次。 */
@@ -386,6 +438,7 @@ class ReadingActivity : AppCompatActivity() {
         binding.progressScrubber.onScrub = { target -> scrubTo(target) }
         binding.progressScrubber.onScrubEnd = { saveProgress() }
         binding.pageLabel.isVisible = prefs.showPageLabel && !toolbarShown && !atEnd
+        applyLockVisual()
         if (prefs.keepScreenOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -511,6 +564,7 @@ class ReadingActivity : AppCompatActivity() {
                 half = WideSplit.entryHalf(prefs.splitFirstHalf, fromBehind = false)
                 binding.editPage.isEnabled = true
                 showPage()
+                applyLockVisual()
                 binding.page.postDelayed({ showZoneHint() }, 350)
             } catch (e: CancellationException) {
                 throw e
@@ -1608,6 +1662,7 @@ class ReadingActivity : AppCompatActivity() {
         binding.pageLabel.text = ""
         binding.loading.isVisible = false
         if (toolbarShown) setToolbarVisible(false)
+        applyLockVisual()
     }
 
     /**
@@ -1621,12 +1676,15 @@ class ReadingActivity : AppCompatActivity() {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             touchOnSidewaysHint = overSidewaysHintAt(ev.x, ev.y)
             touchOnAutoSpeedBar = overAutoSpeedBarAt(ev.x, ev.y)
+            touchOnLock = overLockAt(ev.x, ev.y)
             // 自动下滑一碰就停：调速浮层与「自动」键除外，那两处按下去是为了调速和停/开
-            if (autoScroll.running && !touchOnAutoSpeedBar && !overAutoButtonAt(ev.x, ev.y)) {
+            if (autoScroll.running && !touchOnAutoSpeedBar && !overAutoButtonAt(ev.x, ev.y) &&
+                !touchOnLock
+            ) {
                 stopAutoScroll()
             }
         }
-        if (!touchOnSidewaysHint && !touchOnAutoSpeedBar) {
+        if (!touchOnSidewaysHint && !touchOnAutoSpeedBar && !touchOnLock) {
             scaleDetector.onTouchEvent(ev)
             gestureDetector.onTouchEvent(ev)
         }
@@ -1634,6 +1692,7 @@ class ReadingActivity : AppCompatActivity() {
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             touchOnSidewaysHint = false
             touchOnAutoSpeedBar = false
+            touchOnLock = false
         }
         return handled
     }
@@ -1926,28 +1985,25 @@ class ReadingActivity : AppCompatActivity() {
     private fun handleTap(x: Float, y: Float) {
         if (source == null) return
         if (overToolbarAt(x, y) || overEndButtonAt(x, y) || overSidewaysHintAt(x, y)) return
+        if (binding.progressScrubber.isVisible && viewHitAt(binding.progressScrubber, x, y, 0)) return
+        // 菜单展开时点菜单外只收起菜单，不翻页
+        if (toolbarShown) {
+            setToolbarVisible(false)
+            return
+        }
         // 竖向连贯里点击只负责呼出工具栏，位置交给滚动
         // 关掉点击翻页之后，点哪儿也都只呼出工具栏——留给只想看不想误翻的人
         if (prefs.vertical || prefs.tapFlipMode == 0) {
-            setToolbarVisible(!toolbarShown)
+            if (!locked) setToolbarVisible(true)
             return
         }
         // 方向可切：从左往右读时点右侧翻到下一页，从右往左读时反过来
         val ratio = x / binding.readerRoot.width.coerceAtLeast(1)
         val upper = y < binding.readerRoot.height / 2f
-
-        // 对角两档：把屏幕按对角线切成两半，左下与右上 / 左上与右下
-        val target: Int = when (prefs.tapFlipMode) {
-            2 -> if (upper == (ratio > 0.5f)) 0 else 1   // 左下↔右上
-            3 -> if (upper == (ratio < 0.5f)) 1 else 0   // 左上↔右下
-            else -> when {
-                ratio < ZONE_LEFT -> 0
-                ratio > ZONE_RIGHT -> 1
-                else -> -1
-            }
-        }
+        // 上锁后取消中间菜单带：左右两区模式按 0.5 对半分开，其余模式与未锁一致
+        val target = TapZones.target(prefs.tapFlipMode, ratio, upper, locked)
         if (target < 0) {
-            setToolbarVisible(!toolbarShown)
+            setToolbarVisible(true)
             return
         }
         // 互换：左右两区干的活对调，边界坐标不变
@@ -1989,6 +2045,8 @@ class ReadingActivity : AppCompatActivity() {
     }
 
     private fun setToolbarVisible(show: Boolean) {
+        // 上锁后没有菜单入口
+        if (show && locked) return
         toolbarShown = show
         if (show) hideSidewaysHint()
         // 常驻页码与工具栏里的页码只留一个，避免重复；书的尾上也不显示
@@ -2007,6 +2065,7 @@ class ReadingActivity : AppCompatActivity() {
             // 工具栏收起后，之前被它挡住的横置提示可以重新评估要不要显示
             maybeHintSideways(page)
         }
+        applyLockVisual()
     }
 
     /** 进阅读时闪一下分区边界：左右可点、中间呼工具栏，约 2.5 秒淡出 */
@@ -2325,6 +2384,7 @@ class ReadingActivity : AppCompatActivity() {
         binding.endMeta.text = endMetaText()
         binding.endPage.isVisible = true
         if (toolbarShown) setToolbarVisible(false)
+        applyLockVisual()
     }
 
     private fun leaveEndPage() {
@@ -2342,6 +2402,7 @@ class ReadingActivity : AppCompatActivity() {
     private fun hideEndPage() {
         atEnd = false
         binding.endPage.isVisible = false
+        applyLockVisual()
     }
 
     private fun endMetaText(): String {
@@ -2447,6 +2508,129 @@ class ReadingActivity : AppCompatActivity() {
                 }
             }
         }, "reader-close").start()
+    }
+
+    /** 锁图标：点击切换锁定 / 解锁；按住拖动换位置，位移超过阈值就不算点击 */
+    private fun setupLockIcon() {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        binding.lock.setOnClickListener {
+            if (locked) unlockScreen() else lockScreen()
+        }
+        binding.lock.setOnTouchListener { view, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lockDownRawX = ev.rawX
+                    lockDownRawY = ev.rawY
+                    val lp = view.layoutParams as FrameLayout.LayoutParams
+                    lockStartX = lp.leftMargin
+                    lockStartY = lp.topMargin
+                    lockDragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!lockDragging &&
+                        hypot(ev.rawX - lockDownRawX, ev.rawY - lockDownRawY) > slop
+                    ) {
+                        lockDragging = true
+                    }
+                    if (lockDragging) {
+                        val nx = lockStartX + (ev.rawX - lockDownRawX).roundToInt()
+                        val ny = lockStartY + (ev.rawY - lockDownRawY).roundToInt()
+                        val (cx, cy) = clampLockPosition(nx, ny)
+                        lockMoved = true
+                        lockX = cx
+                        lockY = cy
+                        placeLock(cx, cy)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val wasDragging = lockDragging
+                    lockDragging = false
+                    if (!wasDragging) view.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    lockDragging = false
+                    true
+                }
+                else -> true
+            }
+        }
+        binding.readerRoot.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (binding.lock.isVisible) placeLockPosition()
+        }
+    }
+
+    /** 上锁：收起工具栏，锁图标留在原位常驻；解锁：恢复未锁态，锁图标随工具栏收起而隐藏 */
+    private fun lockScreen() {
+        if (locked) return
+        locked = true
+        setToolbarVisible(false)
+    }
+
+    private fun unlockScreen() {
+        if (!locked) return
+        locked = false
+        applyLockVisual()
+    }
+
+    /**
+     * 锁图标显隐与两态：未锁时只在工具栏展开时出现；上锁后常驻，
+     * 书尾空态与错误页不显示。图标位置只记在本次阅读的内存里。
+     */
+    private fun applyLockVisual() {
+        val visible = (locked || toolbarShown) && source != null && !atEnd && !binding.error.isVisible
+        if (!visible) {
+            binding.lock.isVisible = false
+            lockDragging = false
+            return
+        }
+        binding.lock.setImageResource(if (locked) R.drawable.ic_lock_closed else R.drawable.ic_lock_open)
+        binding.lock.alpha = if (locked) LOCKED_ALPHA else 1f
+        binding.lock.contentDescription = getString(
+            if (locked) R.string.reader_lock_unlock else R.string.reader_lock_lock
+        )
+        binding.lock.isVisible = true
+        placeLockPosition()
+    }
+
+    private fun placeLockPosition() {
+        if (binding.readerRoot.width <= 0) return
+        val size = dp(LOCK_SIZE_DP)
+        val x = if (lockMoved) lockX else dp(LOCK_DEFAULT_START_DP)
+        val y = if (lockMoved) lockY else (binding.readerRoot.height - size) / 2
+        val (cx, cy) = clampLockPosition(x, y)
+        if (lockMoved) {
+            lockX = cx
+            lockY = cy
+        }
+        placeLock(cx, cy)
+    }
+
+    /** 锁图标落点钳在屏内，并避开状态栏与导航条 */
+    private fun clampLockPosition(x: Int, y: Int): Pair<Int, Int> {
+        val size = dp(LOCK_SIZE_DP)
+        val edge = dp(LOCK_EDGE_DP)
+        val minX = systemInsetLeft + edge
+        val maxX = (binding.readerRoot.width - systemInsetRight - size - edge).coerceAtLeast(minX)
+        val minY = systemInsetTop + edge
+        val maxY = (binding.readerRoot.height - systemInsetBottom - size - edge).coerceAtLeast(minY)
+        return x.coerceIn(minX, maxX) to y.coerceIn(minY, maxY)
+    }
+
+    private fun placeLock(x: Int, y: Int) {
+        val lp = binding.lock.layoutParams as FrameLayout.LayoutParams
+        if (lp.leftMargin == x && lp.topMargin == y) return
+        lp.leftMargin = x
+        lp.topMargin = y
+        binding.lock.layoutParams = lp
+    }
+
+    /** 锁图标自己一层：命中区内整条手势都不交给翻页与缩放 */
+    private fun overLockAt(x: Float, y: Float): Boolean {
+        if (!binding.lock.isVisible) return false
+        return viewHitAt(binding.lock, x, y, dp(LOCK_TOUCH_PAD_DP))
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

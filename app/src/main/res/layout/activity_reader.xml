@@ -493,4 +493,17 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <!-- 锁定防误触：未锁时随工具栏出现；上锁后常驻、半透明、可拖动，点击解锁。52dp 触摸区，44dp 视觉 -->
+    <ImageView
+        android:id="@+id/lock"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:layout_gravity="top|start"
+        android:background="@drawable/bg_lock_button"
+        android:contentDescription="@string/reader_lock_lock"
+        android:padding="4dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_lock_open"
+        android:visibility="gone" />
+
 </FrameLayout>
