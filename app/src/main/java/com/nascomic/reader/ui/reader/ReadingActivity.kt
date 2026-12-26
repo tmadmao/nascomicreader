@@ -622,7 +622,7 @@ class ReadingActivity : AppCompatActivity() {
         // 翻页最招人烦的就是缓存明明有、还要先亮一下加载圈再出图。
         spreadFromCache()?.let { spread ->
             page = spread.index
-            binding.error.isVisible = false
+            clearError()
             shownPages = spread.pages.size
             updateLabels(src)
             currentSplit = spread.pages.singleOrNull()?.split == true
@@ -690,7 +690,7 @@ class ReadingActivity : AppCompatActivity() {
             } else {
                 if (spread.index != requestPage) half = WideSplit.entryHalf(prefs.splitFirstHalf, fromBehind = false)
                 page = spread.index
-                binding.error.isVisible = false
+                clearError()
                 shownPages = spread.pages.size
                 updateLabels(src)
                 currentSplit = spread.pages.singleOrNull()?.split == true
@@ -785,7 +785,7 @@ class ReadingActivity : AppCompatActivity() {
             binding.page.scrollToSlotOffset(slot, restoreOffset)
             shownPages = 1
             updateLabels(src)
-            binding.error.isVisible = false
+            clearError()
             currentSplit = false
             binding.loading.isVisible = false
             saveProgress()
@@ -1665,6 +1665,13 @@ class ReadingActivity : AppCompatActivity() {
         applyLockVisual()
     }
 
+    /** 页面恢复出来了：错误页收起，锁图标也按当前状态恢复（上锁后错误页曾把它藏起）。 */
+    private fun clearError() {
+        if (!binding.error.isVisible) return
+        binding.error.isVisible = false
+        applyLockVisual()
+    }
+
     /**
      * 手势入口。单击交给 [handleTap]（翻页或呼工具栏），双击与双指做缩放，
      * 放大后拖动平移。双击缩放开着时单击要等双击判定，翻页会慢一拍——设置页里写明了。
@@ -1677,6 +1684,16 @@ class ReadingActivity : AppCompatActivity() {
             touchOnSidewaysHint = overSidewaysHintAt(ev.x, ev.y)
             touchOnAutoSpeedBar = overAutoSpeedBarAt(ev.x, ev.y)
             touchOnLock = overLockAt(ev.x, ev.y)
+            if (touchOnLock) {
+                // 锁接管手势时，撤销还在等双击判定的单击，避免按切换后的分区翻页。
+                val cancel = MotionEvent.obtain(ev)
+                try {
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    gestureDetector.onTouchEvent(cancel)
+                } finally {
+                    cancel.recycle()
+                }
+            }
             // 自动下滑一碰就停：调速浮层与「自动」键除外，那两处按下去是为了调速和停/开
             if (autoScroll.running && !touchOnAutoSpeedBar && !overAutoButtonAt(ev.x, ev.y) &&
                 !touchOnLock
@@ -1688,7 +1705,13 @@ class ReadingActivity : AppCompatActivity() {
             scaleDetector.onTouchEvent(ev)
             gestureDetector.onTouchEvent(ev)
         }
-        val handled = super.dispatchTouchEvent(ev)
+        // 外扩的 6dp 也交给锁处理。锁的拖动只读取 rawX/rawY，越界后仍跟随手指。
+        val handled = if (touchOnLock) {
+            if (binding.lock.isVisible) binding.lock.dispatchTouchEvent(ev)
+            true
+        } else {
+            super.dispatchTouchEvent(ev)
+        }
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             touchOnSidewaysHint = false
             touchOnAutoSpeedBar = false
@@ -1749,6 +1772,11 @@ class ReadingActivity : AppCompatActivity() {
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
+                // 菜单展开时双击也只是点菜单外，只收菜单，不缩放
+                if (toolbarShown) {
+                    handleTap(e.x, e.y)
+                    return true
+                }
                 if (!zoomEnabled() || source == null || atEnd) return false
                 binding.page.doubleTapZoom(
                     factor = prefs.doubleZoomFactor,
@@ -2071,7 +2099,7 @@ class ReadingActivity : AppCompatActivity() {
     /** 进阅读时闪一下分区边界：左右可点、中间呼工具栏，约 2.5 秒淡出 */
     private fun showZoneHint() {
         // 竖向连贯没有左右分区，提示只对横向有意义
-        if (prefs.vertical || !prefs.zoneHint || zoneHintShown) return
+        if (prefs.vertical || !prefs.zoneHint || zoneHintShown || locked) return
         zoneHintShown = true
         val prev = getString(R.string.reader_prev_page)
         val next = getString(R.string.reader_next_page)
@@ -2083,6 +2111,7 @@ class ReadingActivity : AppCompatActivity() {
         hint.alpha = 0f
         hint.animate().alpha(1f).setDuration(160).start()
         hint.postDelayed({
+            if (!hint.isVisible) return@postDelayed
             hint.animate().alpha(0f).setDuration(260)
                 .withEndAction { hint.isVisible = false }
                 .start()
@@ -2566,6 +2595,8 @@ class ReadingActivity : AppCompatActivity() {
     private fun lockScreen() {
         if (locked) return
         locked = true
+        binding.zoneHint.animate().cancel()
+        binding.zoneHint.isVisible = false
         setToolbarVisible(false)
     }
 
